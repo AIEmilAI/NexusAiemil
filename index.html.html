@@ -1,0 +1,72 @@
+<!doctype html><html lang="az"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Nexus">
+<title>AIEmil Nexus</title><style>
+:root{color-scheme:light dark}*{box-sizing:border-box}
+body{font:17px -apple-system,sans-serif;max-width:700px;margin:auto;padding:calc(env(safe-area-inset-top) + 8px) 12px calc(env(safe-area-inset-bottom) + 12px)}
+nav{display:flex;gap:8px}button,input,select,textarea{font:17px -apple-system,sans-serif;padding:12px;border-radius:12px;border:1px solid #8886;margin:4px 0;width:100%}
+.main{background:#0a7cff;color:#fff;border:0}.m{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid #8886;border-radius:14px;padding:10px;margin:8px 0}
+.me{background:#0a7cff22;margin-left:30px}pre{white-space:pre-wrap;font-size:13px}[hidden]{display:none}
+</style></head><body>
+<nav><button id="bc">💬 Söhbət</button><button id="bk">🔑 API açarları</button></nav>
+<div id="chat"><div id="log"></div><textarea id="t" rows="2" placeholder="Yaz... (/qayda ilə qayda saxla)"></textarea>
+<select id="mode"><option value="fast">Sürətli</option><option value="council">Konsey</option></select>
+<button class="main" id="go">Göndər</button><details><summary>Trace</summary><pre id="tr"></pre></details></div>
+<div id="keys" hidden><p>Provayderi seç, açarı yapışdır</p><select id="sel"></select><input id="key" type="password" autocomplete="off">
+<details><summary>Model</summary><input id="model" autocapitalize="off"></details>
+<button class="main" id="save">Saxla və yoxla</button><button id="del">Açarı sil</button><p id="res"></p>
+<button id="exp">Yaddaşı kopyala (ehtiyat nüsxə)</button></div>
+<script>
+const $=i=>document.getElementById(i);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){alert('Yaddaşa yazılmadı')}};
+const P=[['Gemini','g','https://generativelanguage.googleapis.com/v1beta','gemini-3.8-flash'],
+['Claude','c','https://api.anthropic.com/v1','claude-sonnet-5-6'],
+['Grok','o','https://api.x.ai/v1','grok-4.7'],
+['DeepSeek','o','https://api.deepseek.com','deepseek-flash'],
+['OpenAI','o','https://api.openai.com/v1','gpt-5.4-nano'],
+['OpenRouter','o','https://openrouter.ai/api/v1','openrouter/free']];
+let conf=load('conf',{}),hist=load('hist',[]),rules=load('rules',[]),cool={};
+const model=p=>(conf[p[0]]||{}).model||p[3],key=p=>(conf[p[0]]||{}).key;
+async function call(p,msgs,sys){const[n,type,url]=p;let u=url+'/chat/completions',h={'Content-Type':'application/json'},b={model:model(p),messages:[{role:'system',content:sys},...msgs]};
+ if(type=='g'){u=url+'/models/'+model(p)+':generateContent';h['x-goog-api-key']=key(p);
+  b={systemInstruction:{parts:[{text:sys}]},contents:msgs.map(m=>({role:m.role=='user'?'user':'model',parts:[{text:m.content}]}))}}
+ else if(type=='c'){u=url+'/messages';Object.assign(h,{'x-api-key':key(p),'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'});
+  b={model:model(p),max_tokens:4000,system:sys,messages:msgs}}
+ else h.Authorization='Bearer '+key(p);
+ const c=new AbortController(),tm=setTimeout(()=>c.abort(),90000);
+ try{const r=await fetch(u,{method:'POST',headers:h,body:JSON.stringify(b),signal:c.signal});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){const e=Error(r.status+' '+((d.error||{}).message||JSON.stringify(d)).slice(0,200));e.status=r.status;throw e}
+  const text=type=='g'?d.candidates[0].content.parts.map(x=>x.text||'').join(''):type=='c'?d.content.map(x=>x.text||'').join(''):d.choices[0].message.content;
+  if(!text)throw Error('boş cavab');return text}finally{clearTimeout(tm)}}
+const sys=()=>'Sən AIEmil-sən. İstifadəçinin dilində (əsasən Azərbaycan/Türk) təbii cavab ver, yazı səhvlərini niyyətə görə anla. Daimi qaydalar: '+rules.join('; ');
+async function ask(msgs,trace){for(const p of P.filter(key)){
+ if(cool[p[0]]>Date.now()){trace.push(p[0]+': gözləmədə');continue}
+ try{const t=await call(p,msgs,sys());trace.push(p[0]+': OK');return t}
+ catch(e){cool[p[0]]=Date.now()+(e.status==429?60000:10000);trace.push(p[0]+': '+e.message)}}
+ throw Error('İşləyən açar yoxdur.\n'+trace.join('\n'))}
+function add(me,text){const e=document.createElement('div');e.className='m'+(me?' me':'');e.textContent=text;$('log').appendChild(e);e.scrollIntoView();return e}
+hist.forEach(m=>add(m.role=='user',m.content));
+$('go').onclick=async()=>{const text=$('t').value.trim();if(!text)return;$('t').value='';add(true,text);
+ if(text.startsWith('/qayda ')){rules.push(text.slice(7));save('rules',rules);add(false,'Yadda saxlandı.');return}
+ $('go').disabled=true;const box=add(false,'...'),trace=[];
+ let msgs=[...hist.slice(-8),{role:'user',content:text}];
+ try{if($('mode').value=='council'){const drafts=[];
+   for(const p of P.filter(key).slice(0,3)){try{drafts.push(await call(p,msgs,sys()));trace.push(p[0]+': qaralama')}catch(e){trace.push(p[0]+': '+e.message)}}
+   if(drafts.length>1)msgs=[...msgs.slice(0,-1),{role:'user',content:text+'\n\nBu qaralamalardan ziddiyyətsiz tək yekun cavab hazırla:\n'+drafts.join('\n---\n')}]}
+  const a=await ask(msgs,trace);box.textContent=a;hist.push({role:'user',content:text},{role:'assistant',content:a});hist=hist.slice(-200);save('hist',hist)}
+ catch(e){box.textContent=e.message}
+ $('tr').textContent=trace.join('\n');$('go').disabled=false};
+const cur=()=>P[$('sel').value];
+function pick(){const p=cur();$('key').value='';$('key').placeholder=key(p)?'Açar saxlanılıb':'API açarı';$('model').value=model(p);$('res').textContent=''}
+function draw(i){$('sel').textContent='';P.forEach((p,n)=>$('sel').add(new Option((key(p)?'✅ ':'')+p[0],n)));$('sel').value=i;pick()}
+function tab(k){$('keys').hidden=!k;$('chat').hidden=k}
+$('bc').onclick=()=>tab(false);$('bk').onclick=()=>tab(true);$('sel').onchange=pick;
+$('save').onclick=async()=>{const i=$('sel').value,p=cur();conf[p[0]]={key:$('key').value.trim()||key(p),model:$('model').value.trim()};
+ if(!key(p)){$('res').textContent='Açarı yapışdır';return}save('conf',conf);draw(i);delete cool[p[0]];$('res').textContent='Yoxlanır...';
+ try{await call(p,[{role:'user',content:'salam'}],'Qısa cavab ver');$('res').textContent='✅ İşləyir'}catch(e){$('res').textContent='❌ '+e.message}};
+$('del').onclick=()=>{delete conf[cur()[0]];save('conf',conf);draw($('sel').value)};
+$('exp').onclick=()=>navigator.clipboard.writeText(JSON.stringify({rules,hist})).then(()=>$('res').textContent='Kopyalandı').catch(e=>$('res').textContent=e.message);
+draw(0);if(!P.some(key))tab(true);
+</script></body></html>
